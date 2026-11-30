@@ -2,7 +2,7 @@
 /**
  * Plugin Name: PeeStream AutoPublish
  * Description: Osnovni PeeStream AutoPublish prijemnik.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Author: PeeStream Team
  * Author URI: https://peestream.com
  * Text Domain: peestream-autopublish
@@ -13,13 +13,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'PEESTREAM_AUTOPUBLISH_VERSION', '1.0.0' );
+define( 'PEESTREAM_AUTOPUBLISH_VERSION', '1.0.1' );
 define( 'PEESTREAM_AUTOPUBLISH_FILE', __FILE__ );
 define( 'PEESTREAM_AUTOPUBLISH_DIR', plugin_dir_path( __FILE__ ) );
 define( 'PEESTREAM_AUTOPUBLISH_URL', plugin_dir_url( __FILE__ ) );
 
-require_once PEESTREAM_AUTOPUBLISH_DIR . 'src/PeeStream_Webhook_Handler.php';
+if ( ! class_exists( 'PeeStream_Webhook_Handler' ) ) {
+	if ( file_exists( PEESTREAM_AUTOPUBLISH_DIR . 'includes/class-peestream-webhook-handler.php' ) ) {
+		require_once PEESTREAM_AUTOPUBLISH_DIR . 'includes/class-peestream-webhook-handler.php';
+	} else {
+		require_once PEESTREAM_AUTOPUBLISH_DIR . 'src/PeeStream_Webhook_Handler.php';
+	}
+}
 
+if ( ! class_exists( 'PeeStream_AutoPublish' ) ) {
 final class PeeStream_AutoPublish {
 	private static $instance = null;
 
@@ -37,6 +44,7 @@ final class PeeStream_AutoPublish {
 	public static function load_textdomain() {
 		load_plugin_textdomain( 'peestream-autopublish', false, dirname( plugin_basename( __FILE__ ) ) . '/languages' );
 	}
+}
 }
 
 PeeStream_AutoPublish::get_instance();

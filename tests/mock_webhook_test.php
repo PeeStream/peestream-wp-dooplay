@@ -61,6 +61,7 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 		private $body;
 		private $json;
 		private $body_params;
+		private $params = array();
 
 		public function __construct( $method = 'POST', $body = '', $headers = array(), $json = array(), $body_params = array() ) {
 			$this->method      = $method;
@@ -88,6 +89,14 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 
 		public function get_body_params() {
 			return $this->body_params;
+		}
+
+		public function get_param( $key ) {
+			return $this->params[ $key ] ?? null;
+		}
+
+		public function set_param( $key, $value ) {
+			$this->params[ $key ] = $value;
 		}
 	}
 }
@@ -135,7 +144,7 @@ if ( ! function_exists( 'get_option' ) ) {
 	function get_option( $name, $default = array() ) {
 		$mock_options = array(
 			'peestream_settings' => array(
-				'webhook_secret'       => 'test_webhook_secret_1234567890',
+				'webhook_secret'       => array_key_exists( 'mock_webhook_secret', $GLOBALS ) ? $GLOBALS['mock_webhook_secret'] : 'test_webhook_secret_1234567890',
 				'player_domain'        => 'https://peeplayer.com',
 				'default_server_name'  => 'PeeStream HD',
 				'default_language'     => 'English',
@@ -308,6 +317,28 @@ $req = new WP_REST_Request( 'POST', $site_test_body, array(
 $resp = ( new PeeStream_Webhook_Test() )->handle_webhook( $req );
 it( 'site.test returns 200 OK', 200 === $resp->get_status() );
 it( 'site.test returns status ok', 'ok' === $resp->get_data()['status'] );
+
+// A query/body secret is no longer an authentication fallback.
+$legacy_secret_req = new WP_REST_Request( 'POST', $site_test_body, array(), $site_test_payload );
+$legacy_secret_req->set_param( 'secret', $secret );
+$legacy_secret_resp = ( new PeeStream_Webhook_Test() )->handle_webhook( $legacy_secret_req );
+it( 'Rejects unsigned webhook even when a legacy secret parameter is supplied', 401 === $legacy_secret_resp->get_status() );
+
+// P0#1 (#8206): Fail-closed when webhook_secret is empty/unconfigured.
+$GLOBALS['mock_webhook_secret'] = '';
+$empty_secret_req = new WP_REST_Request( 'POST', $site_test_body, array(), $site_test_payload );
+$empty_secret_resp = ( new PeeStream_Webhook_Test() )->handle_webhook( $empty_secret_req );
+it( 'Rejects unsigned webhook with 401 when webhook_secret is empty (fail-closed)', 401 === $empty_secret_resp->get_status() );
+$empty_secret_signed_req = new WP_REST_Request( 'POST', $site_test_body, array(
+	'x-peestream-signature' => 'sha256=' . hash_hmac( 'sha256', $site_test_body, '' ),
+), $site_test_payload );
+$empty_secret_signed_resp = ( new PeeStream_Webhook_Test() )->handle_webhook( $empty_secret_signed_req );
+it( 'Rejects HMAC-with-empty-secret with 401 when webhook_secret is empty', 401 === $empty_secret_signed_resp->get_status() );
+unset( $GLOBALS['mock_webhook_secret'] );
+
+// P0#2 (#8207): Loading both webhook handler copies does not trigger a PHP Fatal Error.
+require_once dirname( __DIR__ ) . '/src/PeeStream_Webhook_Handler.php';
+it( 'Both webhook handler files can be loaded together without class redeclaration', class_exists( 'PeeStream_Webhook_Handler' ) && method_exists( 'PeeStream_Webhook_Handler', 'is_duplicate' ) );
 
 $GLOBALS['mock_site_id'] = 'site-configured';
 $media_payload = array(

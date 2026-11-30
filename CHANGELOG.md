@@ -8,13 +8,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed
+- Removed the legacy `?secret=` / request-parameter webhook authentication fallback; the configured webhook secret now requires a valid `X-PeeStream-Signature` HMAC.
+
 ### Added
 - AutoPublish V2 webhook support with raw-body HMAC-SHA256 validation, `site_id` checking, `site.test` handling, unknown-event acknowledgement, and `event_id` deduplication/72-hour expiry.
 - Admin options for PeeStream `site_id` and default post status (`draft` or `publish`).
-- Standalone webhook mock coverage for V2 event and site validation paths.
+- Standalone webhook mock coverage for V2 event/site validation and rejection of unsigned legacy-secret requests.
 
 ### Security
 - Removed secret-in-query-string webhook authentication; requests use `X-PeeStream-Signature`.
+
+---
+
+## [1.0.5-beta.3] - 2026-11-30
+
+### Security
+- Enforce the API v2 webhook authentication contract by rejecting legacy secret parameters and requiring the HMAC signature header.
+- Fail closed on empty or unconfigured `webhook_secret` in `/wp-json/peestream/v1/webhook` (rejects with HTTP `401` instead of bypassing HMAC validation).
+
+### Fixed
+- Prevent PHP Fatal Error (`Cannot declare class PeeStream_Webhook_Handler`) when both `peestream.php` and `peestream-autopublish.php` are active simultaneously by sharing the canonical handler and adding `class_exists` guards.
+
+### Changed
+- Bump the combined WordPress/DooPlay plugin release to `1.0.5-beta.3` and the standalone AutoPublish plugin to `1.0.1`.
+
+### Verified
+- Movie matching supports both `movies` and standard WordPress `post` types; TV and episode paths use `tvshows` and `episodes`.
+- API v2 webhook processing enforces a 72-hour event-age window and `event_id` deduplication.
 
 ---
 

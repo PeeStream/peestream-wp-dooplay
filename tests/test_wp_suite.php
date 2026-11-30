@@ -964,6 +964,7 @@ class WP_REST_Request {
 		if ( isset( $this->headers[ $name ] ) ) return $this->headers[ $name ];
 		return null;
 	}
+	public function set_header( $name, $value ) { $this->headers[ strtolower( $name ) ] = $value; }
 }
 class WP_REST_Response {
 	public $data;
@@ -1271,6 +1272,7 @@ it( "Cron queue worker cleans concurrency lock transient upon completion", false
 
 // 6. Hardened REST Webhook Verification
 $webhook = new PeeStream_Webhook();
+$valid_secret = get_option( 'peestream_settings' )['webhook_secret'];
 
 // 6a. Reject non-POST
 $get_req = new WP_REST_Request( array(), 'GET' );
@@ -1279,12 +1281,13 @@ it( "Webhook rejects non-POST requests with 405 Method Not Allowed", $resp_get->
 
 // 6b. Reject missing or invalid secret (fail-closed)
 $bad_secret_req = new WP_REST_Request( array( 'secret' => 'invalid_secret' ), 'POST' );
+$bad_secret_req->set_header( 'x-peestream-signature', 'sha256=' . str_repeat( '0', 64 ) );
 $resp_sec = $webhook->handle_webhook( $bad_secret_req );
 it( "Webhook rejects invalid secret token with 401 or 403 Unauthorized", $resp_sec->get_status() === 401 || $resp_sec->get_status() === 403 );
 
 // 6c. Reject missing file_code or event
-$valid_secret = get_option( 'peestream_settings' )['webhook_secret'];
 $missing_param_req = new WP_REST_Request( array( 'secret' => $valid_secret ), 'POST' );
+$missing_param_req->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $missing_param_req->get_body(), $valid_secret ) );
 $resp_miss = $webhook->handle_webhook( $missing_param_req );
 it( "Webhook rejects missing file_code with 400 Bad Request", $resp_miss->get_status() === 400 );
 
@@ -1294,6 +1297,7 @@ $bad_event_req = new WP_REST_Request( array(
 	'file_code' => 'fc_safe123',
 	'event' => 'unsupported_event_type',
 ), 'POST' );
+$bad_event_req->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $bad_event_req->get_body(), $valid_secret ) );
 $resp_ev = $webhook->handle_webhook( $bad_event_req );
 it( "Webhook rejects unauthorized event type with 400 Bad Request", $resp_ev->get_status() === 400 );
 
@@ -1338,6 +1342,7 @@ $wh_payload = array(
 	'series_title' => 'Breaking Bad',
 );
 $wh_req = new WP_REST_Request( $wh_payload, 'POST' );
+$wh_req->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $wh_req->get_body(), $valid_secret ) );
 $wh_res = $webhook->handle_webhook( $wh_req );
 
 it( "Webhook processes valid episode ready payload with 200 OK", $wh_res->get_status() === 200 );
@@ -1345,6 +1350,7 @@ it( "Webhook attached player specifically to Breaking Bad S01E01 (ep #401)", ! e
 it( "Webhook DID NOT touch Better Call Saul S01E01 (ep #402, zero cross-contamination)", empty( get_post_meta( $epB_id, 'repeatable_fields', true ) ) );
 
 // 6f. Replay Attack Protection: Sending the exact same payload a second time MUST be rejected / ignored
+$wh_req->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $wh_req->get_body(), $valid_secret ) );
 $wh_replay_res = $webhook->handle_webhook( $wh_req );
 it( "Webhook handles replayed request idempotently without duplicating", ( $wh_replay_res->get_status() === 200 && ( $wh_replay_res->get_data()['action'] ?? '' ) === 'replay_ignored' ) || $wh_replay_res->get_status() === 409 );
 
@@ -1364,6 +1370,7 @@ $ambig_wh = new WP_REST_Request( array(
 	'imdb_id' => 'tt9999999',
 	'title' => 'Some Duplicate Movie',
 ), 'POST' );
+$ambig_wh->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $ambig_wh->get_body(), $valid_secret ) );
 $ambig_res = $webhook->handle_webhook( $ambig_wh );
 it( "Webhook rejects ambiguous movies sharing duplicate IMDb ID with 409 Conflict", $ambig_res->get_status() === 409 );
 it( "Ambiguous movie #1 remains untouched", empty( get_post_meta( $dup_m1, 'repeatable_fields', true ) ) );
@@ -1384,6 +1391,7 @@ $rate_req = new WP_REST_Request( array(
 	'file_code' => 'flood_blocked',
 	'event' => 'video_ready',
 ), 'POST' );
+$rate_req->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $rate_req->get_body(), $valid_secret ) );
 $rate_res = $webhook->handle_webhook( $rate_req );
 it( "Webhook enforces 60 req/min rate limit with 429 Too Many Requests", $rate_res->get_status() === 429 );
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
@@ -1601,7 +1609,10 @@ $req_par_2 = new WP_REST_Request( array(
 	'title' => 'Parallel Webhook Movie',
 ), 'POST' );
 
+$req_par_1->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_par_1->get_body(), $valid_secret ) );
+
 $res_par_1 = $webhook->handle_webhook( $req_par_1 );
+$req_par_2->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_par_2->get_body(), $valid_secret ) );
 $res_par_2 = $webhook->handle_webhook( $req_par_2 );
 it( "First parallel webhook request succeeds with 200 OK", $res_par_1->get_status() === 200 );
 it( "Second parallel webhook collides on atomic pre-reservation and returns replay_ignored", $res_par_2->get_status() === 200 && ( $res_par_2->get_data()['action'] ?? '' ) === 'replay_ignored' );
@@ -1635,6 +1646,7 @@ $req_distinct = new WP_REST_Request( array(
 	'imdb_id' => 'tt5555555',
 	'title' => 'Distinct Meta Movie',
 ), 'POST' );
+$req_distinct->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_distinct->get_body(), $valid_secret ) );
 $res_distinct = $webhook->handle_webhook( $req_distinct );
 it( "Webhook does NOT falsely flag ambiguity on post having duplicate meta entries", $res_distinct->get_status() === 200 );
 it( "Distinct movie was successfully updated", ! empty( get_post_meta( $m_distinct, 'repeatable_fields', true ) ) );
@@ -1831,6 +1843,8 @@ $req_retry = new WP_REST_Request( array(
 	'title'     => 'Retry Webhook Movie',
 ), 'POST' );
 
+$req_retry->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_retry->get_body(), $valid_secret ) );
+
 $res_retry = $webhook->handle_webhook( $req_retry );
 it( "Webhook allows controlled retry on 'failed' status and processes event", $res_retry->get_status() === 200 && ( $res_retry->get_data()['action'] ?? '' ) === 'movie_updated' );
 $retry_fields = get_post_meta( $m_retry, 'repeatable_fields', true );
@@ -1992,6 +2006,8 @@ $req_crash = new WP_REST_Request( array(
 	'event'     => 'movie_ready',
 	'title'     => 'Crash Movie Title',
 ), 'POST' );
+
+$req_crash->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_crash->get_body(), $valid_secret ) );
 
 $res_crash = $webhook->handle_webhook( $req_crash );
 it( "Webhook crash retry succeeds without error", $res_crash->get_status() === 201 || $res_crash->get_status() === 200 );
@@ -2223,6 +2239,8 @@ $req_fail_attach = new WP_REST_Request( array(
 	'title'     => 'Attach Fail Movie',
 ), 'POST' );
 
+$req_fail_attach->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_fail_attach->get_body(), $valid_secret ) );
+
 $res_fail_attach = $webhook->handle_webhook( $req_fail_attach );
 it( "Webhook returns HTTP 500 when server attachment fails to persist", $res_fail_attach->get_status() === 500 );
 
@@ -2264,6 +2282,8 @@ $req_movie_b = new WP_REST_Request( array(
 	'title'     => 'Unbroken',
 ), 'POST' );
 
+$req_movie_b->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_movie_b->get_body(), $valid_secret ) );
+
 $res_movie_b = $webhook->handle_webhook( $req_movie_b );
 it( "Webhook processes movie_ready with shared title successfully", in_array( $res_movie_b->get_status(), array( 200, 201 ), true ) );
 $data_b = $res_movie_b->get_data();
@@ -2298,6 +2318,7 @@ $req_ep_beta = new WP_REST_Request( array(
 	'episode'     => '1',
 	'title'       => 'Pilot',
 ), 'POST' );
+$req_ep_beta->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_ep_beta->get_body(), $valid_secret ) );
 $res_ep_beta = $webhook->handle_webhook( $req_ep_beta );
 it( "Episode webhook does not attach Series Beta episode player to Series Alpha episode", empty( $mock_postmeta[ $p_ep_a ]['repeatable_fields'] ) );
 
@@ -2313,6 +2334,7 @@ $req_crash_draft = new WP_REST_Request( array(
 	'imdb_id'   => 'tt7776655',
 	'title'     => 'Crash Draft Movie',
 ), 'POST' );
+$req_crash_draft->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_crash_draft->get_body(), $valid_secret ) );
 $res_crash_draft = $webhook->handle_webhook( $req_crash_draft );
 it( "Webhook returns 500 when draft metadata update fails", 500 === $res_crash_draft->get_status() );
 it( "Transaction rolled back: no orphan post draft left in database", count( $mock_posts ) === $initial_posts_count );
@@ -2329,6 +2351,7 @@ $req_zero_draft = new WP_REST_Request( array(
 	'imdb_id'   => 'tt8887766',
 	'title'     => 'Zero Draft Movie',
 ), 'POST' );
+$req_zero_draft->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_zero_draft->get_body(), $valid_secret ) );
 $res_zero_draft = $webhook->handle_webhook( $req_zero_draft );
 it( "Webhook safely aborts with 500 when wp_insert_post returns 0", 500 === $res_zero_draft->get_status() );
 $sim_wp_insert_post_zero = false;
@@ -2579,6 +2602,7 @@ $req_tx_fail = new WP_REST_Request( array(
 	'imdb_id'   => 'tt9999001',
 	'title'     => 'Transaction Failure Movie',
 ), 'POST' );
+$req_tx_fail->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_tx_fail->get_body(), $valid_secret ) );
 $res_tx_fail = $webhook->handle_webhook( $req_tx_fail );
 it( "Webhook returns HTTP 500 when START TRANSACTION fails", 500 === $res_tx_fail->get_status() );
 $sim_fail_start_tx = false;
@@ -2591,6 +2615,7 @@ $req_commit_fail = new WP_REST_Request( array(
 	'imdb_id'   => 'tt9999002',
 	'title'     => 'Commit Failure Movie',
 ), 'POST' );
+$req_commit_fail->set_header( 'x-peestream-signature', 'sha256=' . hash_hmac( 'sha256', $req_commit_fail->get_body(), $valid_secret ) );
 $res_commit_fail = $webhook->handle_webhook( $req_commit_fail );
 it( "Webhook returns HTTP 500 when COMMIT fails", 500 === $res_commit_fail->get_status() );
 $sim_fail_commit_tx = false;
@@ -2703,6 +2728,27 @@ $js_content = file_get_contents( WP_PLUGIN_DIR_PATH . 'assets/js/peestream-migra
 it( "peestream-migrator.js checks for totalCompleted === 0 && totalPending > 0", strpos( $js_content, 'totalCompleted === 0 && totalPending > 0' ) !== false );
 it( "peestream-migrator.js sets status text to Queued / Pending encoding", strpos( $js_content, 'Queued / Pending encoding.' ) !== false );
 it( "peestream-migrator.js logs [QUEUED / PENDING ENCODING]", strpos( $js_content, '[QUEUED / PENDING ENCODING]' ) !== false );
+
+// 14g. P0#1 (#8206): Webhook fails closed when webhook_secret is empty
+$saved_secret = $mock_options['peestream_settings']['webhook_secret'];
+$mock_options['peestream_settings']['webhook_secret'] = '';
+$empty_wh_req = new WP_REST_Request( array( 'event' => 'site.test', 'event_id' => 'evt_empty_sec' ), 'POST', array() );
+$empty_wh_resp = ( new PeeStream_Webhook() )->handle_webhook( $empty_wh_req );
+it( "Webhook rejects request with 401 when webhook_secret is empty (fail-closed)", 401 === $empty_wh_resp->get_status() );
+$mock_options['peestream_settings']['webhook_secret'] = $saved_secret;
+
+// 14h. P0#2 (#8207): Activating both peestream.php and peestream-autopublish.php in either order does not fatal
+$co_load_stub = 'define("ABSPATH", "' . addslashes( WP_PLUGIN_DIR_PATH ) . '");'
+	. 'function plugin_dir_path($f){return dirname($f)."/";}'
+	. 'function plugin_dir_url($f){return "https://example.test/";}'
+	. 'function plugin_basename($f){return basename($f);}'
+	. 'function add_action(){} function add_filter(){} function register_activation_hook(){} function register_deactivation_hook(){}'
+	. 'function add_shortcode(){} function load_plugin_textdomain(){}'
+	. 'function is_admin(){return false;} function get_option($k,$d=array()){return $d;}';
+$cmd_order_1 = 'php -r ' . escapeshellarg( $co_load_stub . 'require_once "' . addslashes( WP_PLUGIN_DIR_PATH . 'peestream-autopublish.php' ) . '"; require_once "' . addslashes( WP_PLUGIN_DIR_PATH . 'peestream.php' ) . '"; echo (method_exists("PeeStream_Webhook_Handler","verify_signature") && method_exists("PeeStream_Webhook_Handler","is_duplicate") && method_exists("PeeStream_Webhook_Handler","mark_event_processed")) ? "OK" : "MISSING";' );
+$cmd_order_2 = 'php -r ' . escapeshellarg( $co_load_stub . 'require_once "' . addslashes( WP_PLUGIN_DIR_PATH . 'peestream.php' ) . '"; require_once "' . addslashes( WP_PLUGIN_DIR_PATH . 'peestream-autopublish.php' ) . '"; echo (method_exists("PeeStream_Webhook_Handler","verify_signature") && method_exists("PeeStream_Webhook_Handler","is_duplicate") && method_exists("PeeStream_Webhook_Handler","mark_event_processed")) ? "OK" : "MISSING";' );
+it( "Co-loading peestream-autopublish.php then peestream.php succeeds without fatal error", trim( (string) shell_exec( $cmd_order_1 ) ) === 'OK' );
+it( "Co-loading peestream.php then peestream-autopublish.php succeeds without fatal error", trim( (string) shell_exec( $cmd_order_2 ) ) === 'OK' );
 
 echo "\n=======================================================\n";
 echo "Test Results: {$passed} PASSED, {$failed} FAILED\n";

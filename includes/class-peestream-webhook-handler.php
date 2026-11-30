@@ -8,6 +8,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'PeeStream_Webhook_Handler' ) ) {
 class PeeStream_Webhook_Handler {
 	/**
 	 * Verify raw body signature.
@@ -61,4 +62,5 @@ class PeeStream_Webhook_Handler {
 		$key = 'peestream_webhook_processed_' . hash( 'sha256', $event_id );
 		set_transient( $key, 1, 72 * HOUR_IN_SECONDS );
 	}
+}
 }

@@ -43,14 +43,12 @@ class PeeStream_Webhook {
 			), 405 );
 		}
 
-		// HMAC-SHA256 verification over raw body with legacy secret parameter fallback
+		// V2 authentication is exclusively HMAC-SHA256 over the exact raw request body (fail-closed).
 		$raw_body = $request->get_body();
 		$signature = $request->get_header( 'x-peestream-signature' );
 		$secret = ! empty( $this->options['webhook_secret'] ) ? trim( (string) $this->options['webhook_secret'] ) : '';
-		$req_secret = method_exists( $request, 'get_param' ) ? $request->get_param( 'secret' ) : null;
-		$is_valid_hmac = ! empty( $signature ) && PeeStream_Webhook_Handler::verify_signature( $raw_body, $signature, $secret );
-		$is_valid_secret = ! empty( $req_secret ) && hash_equals( (string)$secret, (string)$req_secret );
-		if ( ! empty( $secret ) && ! $is_valid_hmac && ! $is_valid_secret ) {
+		$is_valid_hmac = ! empty( $secret ) && ! empty( $signature ) && PeeStream_Webhook_Handler::verify_signature( $raw_body, $signature, $secret );
+		if ( ! $is_valid_hmac ) {
 			return new WP_REST_Response( array(
 				'success' => false,
 				'error' => __( 'Invalid webhook signature.', 'peestream-wp-dooplay' ),
